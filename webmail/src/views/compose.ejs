@@ -1,0 +1,14 @@
+<%- include('partials/shell-top') %>
+<div class="content-head"><h2>Nouveau message</h2></div>
+<% if (error) { %><div class="alert alert-error" role="alert"><%= error %></div><% } %>
+<form class="compose-form" method="post" action="/compose">
+  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+  <label for="to">À</label>
+  <input id="to" name="to" type="email" required value="<%= form.to %>" placeholder="destinataire@securemail.local">
+  <label for="subject">Sujet</label>
+  <input id="subject" name="subject" required maxlength="200" value="<%= form.subject %>">
+  <label for="body">Message</label>
+  <textarea id="body" name="body" rows="12"><%= form.body %></textarea>
+  <div><button class="btn-primary" type="submit">Envoyer</button></div>
+</form>
+<%- include('partials/shell-bottom') %>

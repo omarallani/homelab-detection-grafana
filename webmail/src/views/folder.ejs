@@ -1,0 +1,22 @@
+<%- include('partials/shell-top') %>
+<div class="content-head">
+  <h2><%= title %></h2>
+  <span class="muted"><%= messages.length %> message<%= messages.length > 1 ? 's' : '' %></span>
+</div>
+<% if (flash) { %><div class="alert alert-ok"><%= flash %></div><% } %>
+<% if (messages.length === 0) { %>
+  <p class="empty">Aucun message.</p>
+<% } else { %>
+  <ul class="mail-list">
+    <% for (const m of messages) { %>
+      <li class="<%= m.is_read ? '' : 'unread' %>">
+        <a href="/mail/<%= m.id %>">
+          <span class="from"><%= folder === 'sent' ? 'À : ' + m.recipient : m.sender %></span>
+          <span class="subject"><%= m.subject %></span>
+          <span class="date"><%= m.created_at.slice(0, 16).replace('T', ' ') %></span>
+        </a>
+      </li>
+    <% } %>
+  </ul>
+<% } %>
+<%- include('partials/shell-bottom') %>

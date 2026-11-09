@@ -1,0 +1,52 @@
+:root{--bg:#f4f6fb;--panel:#fff;--ink:#1b2333;--muted:#6b7487;--line:#e3e7ef;--brand:#1f5eff;--brand-ink:#fff;--danger:#c62828;--ok:#2e7d32;--radius:10px;font-family:"Segoe UI",system-ui,-apple-system,Roboto,"DejaVu Sans",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-size:15px}
+a{color:var(--brand);text-decoration:none}
+.muted{color:var(--muted)}
+input,textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff;color:var(--ink)}
+input:focus,textarea:focus{outline:2px solid #c9d7ff;border-color:var(--brand)}
+label{display:block;font-weight:600;margin:14px 0 6px;font-size:14px}
+.btn-primary{display:inline-block;background:var(--brand);color:var(--brand-ink);border:0;border-radius:8px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer}
+.btn{display:inline-block;background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}
+.btn-link{background:none;border:0;color:var(--muted);font:inherit;cursor:pointer;padding:0}
+.alert{padding:10px 14px;border-radius:8px;margin:12px 0;font-size:14px}
+.alert-error{background:#fdecea;color:var(--danger)}
+.alert-ok{background:#e8f5e9;color:var(--ok)}
+/* auth */
+body.auth{display:grid;place-items:center;min-height:100vh;background:linear-gradient(135deg,#eaf0ff,#f7f9fc)}
+.auth-card{width:min(400px,92vw);background:var(--panel);border-radius:14px;padding:32px;box-shadow:0 10px 40px rgba(30,50,100,.12)}
+.auth-brand{display:flex;align-items:center;gap:12px}
+.auth-brand h1{margin:0;font-size:26px}
+.auth-card form .btn-primary{width:100%;margin-top:20px}
+/* app shell */
+.topbar{display:flex;align-items:center;gap:24px;height:60px;padding:0 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;color:var(--ink);min-width:200px}
+.search{flex:1;max-width:620px}
+.search input{background:var(--bg);border-color:transparent}
+.who{display:flex;align-items:center;gap:10px;margin-left:auto;font-size:14px}
+.avatar{width:30px;height:30px;border-radius:50%;background:#dfe7ff;color:var(--brand);display:grid;place-items:center;font-weight:700}
+.layout{display:grid;grid-template-columns:230px 1fr;min-height:calc(100vh - 60px)}
+.sidebar{padding:18px 14px;border-right:1px solid var(--line);background:var(--panel)}
+.sidebar .compose{width:100%;text-align:center;margin-bottom:16px}
+.sidebar ul{list-style:none;margin:0;padding:0}
+.sidebar li a{display:flex;justify-content:space-between;padding:9px 12px;border-radius:8px;color:var(--ink)}
+.sidebar li a.active{background:#e8eeff;color:var(--brand);font-weight:600}
+.badge{background:var(--brand);color:#fff;border-radius:10px;padding:0 8px;font-size:12px;line-height:20px}
+.content{padding:22px 28px}
+.content-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.content-head h2{margin:0;font-size:20px}
+.mail-list{list-style:none;margin:0;padding:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.mail-list li+li{border-top:1px solid var(--line)}
+.mail-list a{display:grid;grid-template-columns:240px 1fr 140px;gap:16px;padding:13px 18px;color:var(--ink)}
+.mail-list a:hover{background:#f7f9ff}
+.mail-list .unread .from,.mail-list .unread .subject{font-weight:700}
+.mail-list .date{color:var(--muted);text-align:right;font-size:13px}
+.mail-list .from,.mail-list .subject{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.empty{color:var(--muted);padding:40px;text-align:center;background:var(--panel);border-radius:var(--radius)}
+.message{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:22px 26px}
+.message .actions{display:flex;gap:8px}
+.meta{display:grid;grid-template-columns:60px 1fr;gap:4px 10px;color:var(--muted);font-size:14px;margin:6px 0 18px}
+.meta dt{font-weight:600}.meta dd{margin:0}
+.message .body{white-space:pre-wrap;line-height:1.6;border-top:1px solid var(--line);padding-top:18px}
+.compose-form{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:6px 24px 22px}
+.compose-form .btn-primary{margin-top:16px}

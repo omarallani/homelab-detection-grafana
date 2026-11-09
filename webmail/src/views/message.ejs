@@ -1,0 +1,20 @@
+<%- include('partials/shell-top') %>
+<article class="message">
+  <div class="content-head">
+    <h2><%= message.subject %></h2>
+    <div class="actions">
+      <a class="btn" href="/compose?to=<%= encodeURIComponent(message.sender) %>&subject=<%= encodeURIComponent('Re: ' + message.subject) %>">Répondre</a>
+      <form action="/mail/<%= message.id %>/delete" method="post">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <button class="btn" type="submit">Supprimer</button>
+      </form>
+    </div>
+  </div>
+  <dl class="meta">
+    <dt>De</dt><dd><%= message.sender %></dd>
+    <dt>À</dt><dd><%= message.recipient %></dd>
+    <dt>Date</dt><dd><%= message.created_at %></dd>
+  </dl>
+  <div class="body"><%= message.body %></div>
+</article>
+<%- include('partials/shell-bottom') %>

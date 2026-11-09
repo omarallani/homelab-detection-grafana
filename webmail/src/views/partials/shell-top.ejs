@@ -1,0 +1,26 @@
+<%- include('head') %>
+<body class="app">
+  <header class="topbar">
+    <a class="brand" href="/inbox"><img src="/static/favicon.svg" alt="" width="26" height="26"> SecureMail</a>
+    <form class="search" action="/search" method="get" role="search">
+      <input type="search" name="q" placeholder="Rechercher dans les messages" value="<%= typeof query !== 'undefined' ? query : '' %>" aria-label="Rechercher">
+    </form>
+    <div class="who">
+      <span class="avatar"><%= user.display_name.charAt(0) %></span>
+      <span class="who-name"><%= user.email %></span>
+      <form action="/logout" method="post">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <button class="btn-link" type="submit">Déconnexion</button>
+      </form>
+    </div>
+  </header>
+  <div class="layout">
+    <nav class="sidebar">
+      <a class="btn-primary compose" href="/compose">✎ Nouveau message</a>
+      <ul>
+        <% for (const [key, label] of Object.entries(folders)) { %>
+          <li><a class="<%= folder === key ? 'active' : '' %>" href="/<%= key %>"><%= label %><% if (key === 'inbox' && unread > 0) { %><span class="badge"><%= unread %></span><% } %></a></li>
+        <% } %>
+      </ul>
+    </nav>
+    <main class="content">
