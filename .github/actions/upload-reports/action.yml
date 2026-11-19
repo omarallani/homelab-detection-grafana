@@ -1,0 +1,16 @@
+name: Publier des rapports
+description: >-
+  Publie des rapports en artefact. Utilise actions/upload-artifact@v4 sur GitHub et
+  son équivalent compatible Gitea (le client officiel v4 refuse les serveurs autres que github.com).
+inputs:
+  name: { description: Nom de l'artefact, required: true }
+  path: { description: Fichiers à publier, required: true }
+runs:
+  using: composite
+  steps:
+    - if: ${{ github.server_url == 'https://github.com' }}
+      uses: actions/upload-artifact@v4
+      with: { name: "${{ inputs.name }}", path: "${{ inputs.path }}", if-no-files-found: warn }
+    - if: ${{ github.server_url != 'https://github.com' }}
+      uses: christopherhx/gitea-upload-artifact@v4
+      with: { name: "${{ inputs.name }}", path: "${{ inputs.path }}", if-no-files-found: warn }

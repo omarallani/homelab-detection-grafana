@@ -1,0 +1,72 @@
+# =============================================================================
+# Politique de sécurité de la chaîne CI/CD (règles de décision automatiques)
+# Appliquée par security/gate.py à deux moments :
+#   - stage "build" : après SAST, SCA, secrets et tests  -> bloque le déploiement
+#   - stage "dast"  : après le scan dynamique ZAP         -> bloque la promotion
+# =============================================================================
+version: 1
+
+# Normalisation des criticités propres à chaque outil vers une échelle unique.
+severity_mapping:
+  semgrep:          # metadata.risk de la règle, sinon la sévérité Semgrep
+    ERROR: HIGH
+    WARNING: MEDIUM
+    INFO: LOW
+  npm_audit:
+    critical: CRITICAL
+    high: HIGH
+    moderate: MEDIUM
+    low: LOW
+    info: INFO
+  zap:              # riskcode ZAP
+    "3": HIGH
+    "2": MEDIUM
+    "1": LOW
+    "0": INFO
+  gitleaks: CRITICAL   # tout secret exposé est critique (rotation obligatoire)
+
+# Poids utilisés pour le score de risque global (affiché dans Grafana)
+risk_weights:
+  CRITICAL: 10
+  HIGH: 5
+  MEDIUM: 2
+  LOW: 1
+  INFO: 0
+
+# Seuils : nombre maximal de vulnérabilités tolérées par criticité.
+# Dépassement => décision BLOCK (le job échoue, le déploiement n'a pas lieu).
+stages:
+  build:
+    tools: [semgrep, gitleaks, npm_audit, tests]
+    block_if:
+      CRITICAL: 0      # aucune vulnérabilité critique tolérée
+      HIGH: 0          # aucune vulnérabilité haute tolérée
+    warn_if:
+      MEDIUM: 0        # au-delà de 0 : avertissement + notification, pas de blocage
+    fail_on_test_failure: true
+  dast:
+    tools: [zap]
+    block_if:
+      CRITICAL: 0
+      HIGH: 0
+    warn_if:
+      MEDIUM: 0
+
+# SCA : on ne compte que les dépendances de production (les devDependencies
+# ne sont pas déployées) ; une vulnérabilité sans correctif disponible est
+# rétrogradée d'un niveau et doit faire l'objet d'une exception documentée.
+sca:
+  production_only: true
+  downgrade_without_fix: true
+
+# Exceptions (risques acceptés) : chaque exception doit être justifiée,
+# validée par un responsable et porter une date d'expiration.
+# Une exception expirée est ignorée -> la vulnérabilité redevient bloquante.
+exceptions:
+  - id: zap-10055-font-src
+    tool: zap
+    rule: "10055"            # CSP: Wildcard Directive (font-src https: data:)
+    reason: "Directive font-src héritée de la configuration Helmet par défaut ; aucune police externe n'est chargée. Correctif planifié (ticket SEC-12)."
+    approved_by: "Responsable sécurité"
+    expires: "2027-03-31"
+    action: accept           # visible dans le rapport, exclu du calcul de la décision

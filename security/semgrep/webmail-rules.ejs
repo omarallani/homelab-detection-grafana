@@ -1,0 +1,7 @@
+# Tests de la règle xss-ejs-unescaped-output
+# ok: xss-ejs-unescaped-output
+<%- include('partials/head') %>
+# ruleid: xss-ejs-unescaped-output
+<div class="body"><%- message.body %></div>
+# ok: xss-ejs-unescaped-output
+<div class="body"><%= message.body %></div>

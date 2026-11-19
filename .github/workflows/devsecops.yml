@@ -1,0 +1,218 @@
+# =============================================================================
+# Chaîne CI/CD DevSecOps - SecureMail
+# Compatible GitHub Actions et Gitea Actions (même syntaxe).
+#
+#  commit / PR ──► [Secrets] [SAST] [SCA] [Tests] ──► Security gate (build)
+#                                                        │ BLOCK => arrêt, notification
+#                                                        ▼ PASS/WARN (branche main)
+#                         Build + déploiement environnement de test (Docker Compose)
+#                                                        ▼
+#                                  DAST OWASP ZAP ──► Security gate (dast)
+#                                                        ▼
+#                                     Test de charge k6 (métriques -> Prometheus)
+# =============================================================================
+name: DevSecOps CI/CD
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  REPORTS: reports
+  SEMGREP_VERSION: "1.188.0"
+  GITLEAKS_VERSION: "8.21.2"
+  ZAP_VERSION: "2.16.1"
+  K6_VERSION: "0.54.0"
+  WEBMAIL_URL: http://localhost:8080
+
+jobs:
+  # --------------------------------------------------------------- 1. Secrets
+  secrets-scan:
+    name: Secret scanning (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer Gitleaks
+        run: |
+          command -v gitleaks >/dev/null || {
+            curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | sudo tar xz -C /usr/local/bin gitleaks; }
+          gitleaks version
+      - name: Rechercher des secrets dans le code
+        run: |
+          mkdir -p "$REPORTS"
+          gitleaks dir . --config security/gitleaks.toml --no-banner --redact --verbose \
+            --report-format json --report-path "$REPORTS/gitleaks.json" --exit-code 0
+          n=$(python3 -c "import json;print(len(json.load(open('$REPORTS/gitleaks.json'))))")
+          if [ "$n" -gt 0 ]; then echo "::error title=Gitleaks::$n secret(s) détecté(s) - décision par le security gate"; else echo "Aucun secret détecté"; fi
+      - uses: ./.github/actions/upload-reports
+        with: { name: report-gitleaks, path: reports/gitleaks.json }
+
+  # --------------------------------------------------------------- 2. SAST
+  sast:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer Semgrep
+        run: command -v semgrep >/dev/null || python3 -m pip install --quiet "semgrep==${SEMGREP_VERSION}"
+      - name: Tester les règles SAST
+        run: semgrep --test security/semgrep/ --metrics=off
+      - name: Analyse statique du code source
+        run: |
+          mkdir -p "$REPORTS"
+          semgrep scan --config security/semgrep/webmail-rules.yml --metrics=off --disable-version-check \
+            --json --output "$REPORTS/semgrep.json" --sarif-output "$REPORTS/semgrep.sarif" webmail/
+          semgrep scan --config security/semgrep/webmail-rules.yml --metrics=off --disable-version-check webmail/ || true
+          n=$(python3 -c "import json;print(len(json.load(open('$REPORTS/semgrep.json'))['results']))")
+          if [ "$n" -gt 0 ]; then echo "::error title=Semgrep::$n vulnérabilité(s) détectée(s) - décision par le security gate"; else echo "Aucune vulnérabilité détectée"; fi
+      - uses: ./.github/actions/upload-reports
+        with: { name: report-semgrep, path: "reports/semgrep.*" }
+
+  # --------------------------------------------------------------- 3. SCA
+  sca:
+    name: SCA (npm audit + SBOM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Analyse des dépendances (production)
+        working-directory: webmail
+        run: |
+          mkdir -p "../$REPORTS"
+          npm audit --omit=dev --json > "../$REPORTS/npm-audit.json" || true
+          npm audit --omit=dev || true
+      - name: Générer le SBOM CycloneDX
+        working-directory: webmail
+        run: npx --yes @cyclonedx/cyclonedx-npm@4 --omit dev --output-file "../$REPORTS/sbom.cdx.json" || echo "SBOM non généré"
+      - uses: ./.github/actions/upload-reports
+        with: { name: report-sca, path: "reports/*.json" }
+
+  # --------------------------------------------------------------- 4. Tests
+  tests:
+    name: Tests automatisés
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer les dépendances
+        working-directory: webmail
+        run: npm ci --no-audit --no-fund
+      - name: Exécuter les tests
+        working-directory: webmail
+        run: |
+          mkdir -p "../$REPORTS"
+          set +e; npm run test:ci; rc=$?; set -e
+          echo "$rc" > "../$REPORTS/tests.status"   # lu par le security gate
+          exit $rc
+      - uses: ./.github/actions/upload-reports
+        if: always()
+        with: { name: report-tests, path: "reports/*" }
+
+  # --------------------------------------------------------------- 5. Décision
+  security-gate:
+    name: Security gate (politique de blocage)
+    runs-on: ubuntu-latest
+    needs: [secrets-scan, sast, sca, tests]
+    if: ${{ always() }}   # s'exécute même si un scanner a échoué (rapport manquant => BLOCK)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/download-reports
+        with: { pattern: "report-*", path: reports }
+      - name: Appliquer la politique de sécurité
+        run: |
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+          python3 security/gate.py --stage build --reports reports
+      - uses: ./.github/actions/upload-reports
+        if: always()
+        with: { name: security-report-build, path: "reports/security-*" }
+
+  # --------------------------------------------------------------- 6. Déploiement
+  # Les étapes 6 à 8 ciblent l'environnement de test persistant : elles
+  # s'exécutent sur le runner auto-hébergé installé sur ce serveur (label self-hosted).
+  deploy-test:
+    name: Build & déploiement (environnement de test)
+    runs-on: self-hosted
+    needs: security-gate
+    if: ${{ github.event_name != 'pull_request' && github.ref_name == 'main' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Préparer la configuration de l'environnement
+        working-directory: deploy
+        env:
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          INTERNAL_API_TOKEN: ${{ secrets.INTERNAL_API_TOKEN }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: |
+          if [ -n "${DEPLOY_ENV_FILE:-}" ] && [ -f "$DEPLOY_ENV_FILE" ]; then
+            cp "$DEPLOY_ENV_FILE" .env            # runner auto-hébergé : configuration du serveur de test
+          else                                    # runner éphémère : secrets du dépôt ou valeurs aléatoires
+            {
+              echo "SESSION_SECRET=${SESSION_SECRET:-$(openssl rand -hex 32)}"
+              echo "INTERNAL_API_TOKEN=${INTERNAL_API_TOKEN:-$(openssl rand -hex 32)}"
+              echo "GRAFANA_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-$(openssl rand -hex 12)}"
+            } > .env
+          fi
+          sed -i '/^APP_VERSION=/d' .env && echo "APP_VERSION=${GITHUB_SHA::7}" >> .env
+      - name: Construire les images et déployer
+        working-directory: deploy
+        run: |
+          # seuls les services applicatifs sont (re)déployés ; la plateforme de
+          # supervision (Prometheus, Grafana, Loki...) reste en place
+          docker compose up -d --build --wait --wait-timeout 180 --no-deps webmail notifier
+          docker compose ps --format "table {{.Service}}\t{{.Image}}\t{{.Status}}"
+      - name: Test de fumée
+        run: |
+          for i in $(seq 1 30); do curl -fsS "$WEBMAIL_URL/healthz" && break; sleep 2; done
+          curl -fsS "$WEBMAIL_URL/healthz" | grep -q '"status":"ok"'
+          echo "Webmail $(curl -fsS "$WEBMAIL_URL/healthz") déployé sur $WEBMAIL_URL"
+
+  # --------------------------------------------------------------- 7. DAST
+  dast:
+    name: DAST (OWASP ZAP)
+    runs-on: self-hosted
+    needs: deploy-test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer OWASP ZAP
+        run: |
+          if [ -z "${ZAP_BIN:-}" ] && ! command -v zap.sh >/dev/null; then
+            curl -sSL "https://github.com/zaproxy/zaproxy/releases/download/v${ZAP_VERSION}/ZAP_${ZAP_VERSION}_Linux.tar.gz" | sudo tar xz -C /opt
+            echo "ZAP_BIN=/opt/ZAP_${ZAP_VERSION}/zap.sh" >> "$GITHUB_ENV"
+          fi
+      - name: Scan dynamique authentifié
+        run: TARGET_URL="$WEBMAIL_URL" REPORT_DIR="$REPORTS" security/zap/run-dast.sh
+      - name: Appliquer la politique de sécurité (DAST)
+        run: |
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+          python3 security/gate.py --stage dast --reports "$REPORTS"
+      - uses: ./.github/actions/upload-reports
+        if: always()
+        with: { name: security-report-dast, path: "reports/*" }
+
+  # --------------------------------------------------------------- 8. Performance
+  load-test:
+    name: Test de charge (k6)
+    runs-on: self-hosted
+    needs: dast
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer k6
+        run: |
+          command -v k6 >/dev/null || {
+            curl -sSL "https://github.com/grafana/k6/releases/download/v${K6_VERSION}/k6-v${K6_VERSION}-linux-amd64.tar.gz" | sudo tar xz --strip-components=1 -C /usr/local/bin; }
+      - name: Générer une charge artificielle
+        env:
+          BASE_URL: ${{ env.WEBMAIL_URL }}
+          K6_PROMETHEUS_RW_SERVER_URL: http://localhost:9090/api/v1/write
+          K6_PROMETHEUS_RW_TREND_STATS: "p(95),p(99),avg"
+          K6_NO_USAGE_REPORT: "true"
+          VUS: "150"            # 150 utilisateurs simultanés
+          HOLD: "2m"
+        run: |
+          mkdir -p "$REPORTS"
+          k6 run --quiet -o experimental-prometheus-rw --tag testid="${GITHUB_SHA::7}" \
+            --summary-export "$REPORTS/k6-summary.json" loadtest/webmail-load.js
+      - uses: ./.github/actions/upload-reports
+        if: always()
+        with: { name: report-k6, path: reports/k6-summary.json }

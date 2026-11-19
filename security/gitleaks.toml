@@ -1,0 +1,29 @@
+# Configuration Gitleaks : règles par défaut (+150 types de secrets)
+# + règles propres au projet + liste blanche des faux positifs connus.
+title = "SecureMail secret scanning"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "securemail-internal-api-token"
+description = "Jeton de l'API interne SecureMail (INTERNAL_API_TOKEN)"
+regex = '''(?i)internal[_-]?api[_-]?token\s*[:=]\s*['"]?([a-z0-9_\-]{24,})['"]?'''
+secretGroup = 1
+keywords = ["internal_api_token", "internal-api-token", "internalapitoken"]
+
+[[rules]]
+id = "securemail-session-secret"
+description = "Secret de session Express codé en dur"
+regex = '''(?i)session[_-]?secret\s*[:=]\s*['"]([^'"\s$]{16,})['"]'''
+secretGroup = 1
+keywords = ["session_secret", "session-secret", "sessionsecret"]
+
+[allowlist]
+description = "Fichiers de test et fixtures (valeurs factices documentées)"
+paths = [
+  '''webmail/test/.*''',
+  '''security/semgrep/webmail-rules\.(js|ejs)''',
+  '''(^|/)package-lock\.json$''',
+  '''deploy/\.env\.example$''',
+]

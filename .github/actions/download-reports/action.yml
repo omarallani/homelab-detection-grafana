@@ -1,0 +1,14 @@
+name: Récupérer les rapports
+description: Télécharge les rapports produits par les jobs précédents (GitHub ou Gitea).
+inputs:
+  pattern: { description: Motif des artefacts, required: true }
+  path: { description: Dossier de destination, required: true }
+runs:
+  using: composite
+  steps:
+    - if: ${{ github.server_url == 'https://github.com' }}
+      uses: actions/download-artifact@v4
+      with: { pattern: "${{ inputs.pattern }}", path: "${{ inputs.path }}", merge-multiple: true }
+    - if: ${{ github.server_url != 'https://github.com' }}
+      uses: christopherhx/gitea-download-artifact@v4
+      with: { pattern: "${{ inputs.pattern }}", path: "${{ inputs.path }}", merge-multiple: true }

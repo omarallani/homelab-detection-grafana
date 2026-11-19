@@ -1,0 +1,59 @@
+# OWASP ZAP - Automation Framework
+# Scan DAST de l'environnement de test : spider -> scan passif -> scan actif
+# -> rapports HTML + JSON.
+# Le scan est AUTHENTIFIÉ : security/zap/run-dast.sh ouvre une session avec un
+# compte de test et la transmet à ZAP via ZAP_AUTH_HEADER / ZAP_AUTH_HEADER_VALUE
+# (mécanisme natif de ZAP). Les jetons anti-CSRF (_csrf) des formulaires sont
+# régénérés automatiquement par ZAP pendant le scan actif.
+# Variables : TARGET_URL, REPORT_DIR
+env:
+  contexts:
+    - name: securemail
+      urls:
+        - ${TARGET_URL}
+      includePaths:
+        - ${TARGET_URL}.*
+      excludePaths:
+        - ${TARGET_URL}/logout.*
+        - ${TARGET_URL}/static/.*
+        - ${TARGET_URL}/metrics.*
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+
+jobs:
+  - type: passiveScan-config
+    parameters:
+      maxAlertsPerRule: 10
+      scanOnlyInScope: true
+  - type: spider
+    parameters:
+      context: securemail
+      maxDuration: 2
+      maxDepth: 5
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 3
+  - type: activeScan
+    parameters:
+      context: securemail
+      maxRuleDurationInMins: 1
+      maxScanDurationInMins: 6
+      threadPerHost: 4
+    policyDefinition:
+      defaultStrength: low
+      defaultThreshold: medium
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: ${REPORT_DIR}
+      reportFile: zap-report.json
+    risks: [high, medium, low, info]
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: ${REPORT_DIR}
+      reportFile: zap-report.html
+      reportTitle: SecureMail - Rapport DAST OWASP ZAP
+    risks: [high, medium, low, info]
