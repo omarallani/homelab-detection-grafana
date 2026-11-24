@@ -1,0 +1,185 @@
+# =============================================================================
+# Environnement de test : Webmail + plateforme de supervision (architecture commune)
+#
+#   docker compose --env-file .env up -d                  -> tout l'environnement
+#   docker compose up -d --build webmail notifier          -> (re)déploiement applicatif (CI/CD)
+#
+# Les images sont paramétrables (variables IMG_*) pour pouvoir utiliser un
+# registre miroir interne ; par défaut : images officielles Docker Hub.
+# =============================================================================
+name: securemail
+
+x-logging: &default-logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  # ------------------------------------------------------------ application
+  webmail:
+    build:
+      context: ../webmail
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:22-bookworm-slim}
+    image: securemail/webmail:${APP_VERSION:-latest}
+    restart: unless-stopped
+    ports: ["${WEBMAIL_PORT:-8080}:3000"]
+    environment:
+      APP_ENV: test
+      APP_VERSION: ${APP_VERSION:-latest}
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET doit être défini dans .env}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN doit être défini dans .env}
+      LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10}
+      SEED_LOAD_USERS: ${SEED_LOAD_USERS:-50}         # comptes loadtestNN pour k6 (environnement de test)
+      SEED_LOAD_PASSWORD: ${SEED_LOAD_PASSWORD:-LoadTest#2026}
+      SEED_DAST_PASSWORD: ${SEED_DAST_PASSWORD:-Dast#Scan2026}  # compte dédié au scan OWASP ZAP
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_SERVICE_NAME: securemail
+    volumes:
+      - webmail-data:/data
+      - webmail-logs:/var/log/securemail
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+    logging: *default-logging
+    labels:
+      com.securemail.tier: app
+
+  notifier:
+    build:
+      context: ../notifier
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12-slim}
+    image: securemail/notifier:${APP_VERSION:-latest}
+    restart: unless-stopped
+    ports: ["${NOTIFIER_PORT:-9095}:9095"]
+    environment:
+      WEBMAIL_URL: http://webmail:3000
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN}
+      NOTIFY_TO: secops@securemail.local
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+    logging: *default-logging
+
+  # ------------------------------------------------------------ métriques
+  prometheus:
+    image: ${IMG_PROMETHEUS:-prom/prometheus:v2.54.1}
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-remote-write-receiver   # réception des métriques k6
+      - --web.enable-lifecycle
+    ports: ["9090:9090"]
+    volumes:
+      - ../monitoring/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    logging: *default-logging
+
+  alertmanager:
+    image: ${IMG_ALERTMANAGER:-prom/alertmanager:v0.27.0}
+    restart: unless-stopped
+    command: [--config.file=/etc/alertmanager/alertmanager.yml, --storage.path=/alertmanager]
+    ports: ["9093:9093"]
+    volumes:
+      - ../monitoring/alertmanager:/etc/alertmanager:ro
+    logging: *default-logging
+
+  pushgateway:          # métriques de sécurité poussées par la pipeline
+    image: ${IMG_PUSHGATEWAY:-prom/pushgateway:v1.10.0}
+    restart: unless-stopped
+    command: [--persistence.file=/data/pushgateway.db, --persistence.interval=1m]
+    ports: ["9091:9091"]
+    volumes:
+      - pushgateway-data:/data
+    logging: *default-logging
+
+  node-exporter:        # CPU / RAM / disque / réseau de l'hôte
+    image: ${IMG_NODE_EXPORTER:-prom/node-exporter:v1.8.2}
+    restart: unless-stopped
+    command: [--path.procfs=/host/proc, --path.sysfs=/host/sys, --path.rootfs=/rootfs, --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)]
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    logging: *default-logging
+
+  cadvisor:             # CPU / RAM par conteneur
+    image: ${IMG_CADVISOR:-gcr.io/cadvisor/cadvisor:v0.49.1}
+    restart: unless-stopped
+    command: [--docker_only=true, --housekeeping_interval=10s, --store_container_labels=false, --whitelisted_container_labels=com.docker.compose.service]
+    privileged: true
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    logging: *default-logging
+
+  blackbox-exporter:    # sondes de disponibilité (synthetic monitoring)
+    image: ${IMG_BLACKBOX:-prom/blackbox-exporter:v0.25.0}
+    restart: unless-stopped
+    command: [--config.file=/etc/blackbox/blackbox.yml]
+    volumes:
+      - ../monitoring/blackbox:/etc/blackbox:ro
+    logging: *default-logging
+
+  # ------------------------------------------------------------ logs
+  loki:
+    image: ${IMG_LOKI:-grafana/loki:3.2.1}
+    restart: unless-stopped
+    command: [-config.file=/etc/loki/loki.yml]
+    ports: ["3100:3100"]
+    volumes:
+      - ../monitoring/loki:/etc/loki:ro
+      - loki-data:/loki
+    logging: *default-logging
+
+  promtail:
+    image: ${IMG_PROMTAIL:-grafana/promtail:3.2.1}
+    restart: unless-stopped
+    command: [-config.file=/etc/promtail/promtail.yml]
+    volumes:
+      - ../monitoring/promtail:/etc/promtail:ro
+      - webmail-logs:/var/log/securemail:ro
+      - promtail-positions:/positions
+    logging: *default-logging
+
+  # ------------------------------------------------------------ traces
+  jaeger:
+    image: ${IMG_JAEGER:-jaegertracing/all-in-one:1.62.0}
+    restart: unless-stopped
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports: ["16686:16686", "4318:4318"]
+    logging: *default-logging
+
+  # ------------------------------------------------------------ visualisation
+  grafana:
+    image: ${IMG_GRAFANA:-grafana/grafana:11.3.0}
+    restart: unless-stopped
+    ports: ["3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD doit être défini dans .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_USERS_DEFAULT_LANGUAGE: fr-FR
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/securemail-performance.json
+    volumes:
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    logging: *default-logging
+
+volumes:
+  webmail-data:
+  webmail-logs:
+  prometheus-data:
+  pushgateway-data:
+  loki-data:
+  promtail-positions:
+  grafana-data:
