@@ -1,0 +1,59 @@
+# Prometheus : collecte des métriques techniques, applicatives et de sécurité
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+  external_labels:
+    environment: test
+
+rule_files:
+  - /etc/prometheus/alert-rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs: [{ targets: ["localhost:9090"] }]
+
+  # Métriques applicatives du Webmail (latence, débit, erreurs, logins, CPU/RAM du process)
+  - job_name: webmail
+    metrics_path: /metrics
+    static_configs: [{ targets: ["webmail:3000"], labels: { service: securemail } }]
+
+  # Hôte : CPU, mémoire, disque, réseau
+  - job_name: node
+    static_configs: [{ targets: ["node-exporter:9100"] }]
+
+  # Conteneurs : CPU / mémoire par service
+  - job_name: cadvisor
+    static_configs: [{ targets: ["cadvisor:8080"] }]
+    metric_relabel_configs:
+      - source_labels: [container_label_com_docker_compose_service]
+        target_label: service
+
+  # Métriques de sécurité publiées par la pipeline CI/CD (security gate)
+  - job_name: pushgateway
+    honor_labels: true
+    static_configs: [{ targets: ["pushgateway:9091"] }]
+
+  # Disponibilité vue de l'extérieur (sonde HTTP synthétique)
+  - job_name: blackbox-http
+    metrics_path: /probe
+    params: { module: [http_2xx] }
+    static_configs:
+      - targets:
+          - http://webmail:3000/healthz
+          - http://webmail:3000/login
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  - job_name: platform
+    static_configs:
+      - targets: ["alertmanager:9093", "loki:3100", "notifier:9095", "grafana:3000"]

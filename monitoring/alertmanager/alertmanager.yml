@@ -1,0 +1,22 @@
+# Alertmanager : regroupement, déduplication et routage des alertes
+route:
+  receiver: notifier
+  group_by: [alertname, severity]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 2h
+  routes:
+    - matchers: [severity="critical"]
+      receiver: notifier
+      group_wait: 5s
+
+receivers:
+  - name: notifier
+    webhook_configs:
+      - url: http://notifier:9095/alertmanager
+        send_resolved: true
+
+# Une alerte critique "WebmailDown" rend inutiles les alertes de performance
+inhibit_rules:
+  - source_matchers: [alertname="WebmailDown"]
+    target_matchers: [category="performance"]

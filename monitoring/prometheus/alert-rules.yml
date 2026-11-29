@@ -1,0 +1,100 @@
+# Règles de déclenchement des alertes (évaluées toutes les 10 s)
+groups:
+  - name: disponibilite
+    rules:
+      - alert: WebmailDown
+        expr: probe_success{job="blackbox-http"} == 0
+        for: 30s
+        labels: { severity: critical, category: availability }
+        annotations:
+          summary: "Le Webmail ne répond plus ({{ $labels.instance }})"
+          description: "La sonde HTTP échoue depuis plus de 30 secondes."
+          runbook: "docs/runbook.md#webmaildown"
+          dashboard: "http://localhost:3000/d/securemail-availability"
+
+      - alert: WebmailScrapeFailed
+        expr: up{job="webmail"} == 0
+        for: 1m
+        labels: { severity: critical, category: availability }
+        annotations:
+          summary: "Prometheus ne collecte plus les métriques du Webmail"
+          description: "La cible {{ $labels.instance }} est injoignable."
+          runbook: "docs/runbook.md#webmaildown"
+
+  - name: performance
+    rules:
+      - alert: WebmailHighLatencyP95
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="webmail",route!~"/healthz|/static"}[1m]))) > 0.5
+        for: 1m
+        labels: { severity: warning, category: performance }
+        annotations:
+          summary: "Temps de réponse dégradé : p95 = {{ $value | humanizeDuration }}"
+          description: "Le 95e percentile du temps de réponse dépasse 500 ms depuis 1 minute. L'expérience utilisateur est dégradée."
+          runbook: "docs/runbook.md#latence"
+          dashboard: "http://localhost:3000/d/securemail-performance"
+
+      - alert: WebmailHighErrorRate
+        expr: sum(rate(http_requests_total{job="webmail",status_code=~"5.."}[2m])) / sum(rate(http_requests_total{job="webmail"}[2m])) > 0.05
+        for: 2m
+        labels: { severity: critical, category: performance }
+        annotations:
+          summary: "Taux d'erreurs 5xx élevé : {{ $value | humanizePercentage }}"
+          description: "Plus de 5 % des requêtes échouent côté serveur."
+          runbook: "docs/runbook.md#erreurs"
+
+      - alert: WebmailHighCPU
+        expr: rate(process_cpu_seconds_total{job="webmail"}[1m]) > 0.8
+        for: 1m
+        labels: { severity: warning, category: performance }
+        annotations:
+          summary: "CPU du Webmail saturé : {{ $value | humanizePercentage }} d'un cœur"
+          description: "Le processus Node.js consomme plus de 80 % d'un cœur depuis 1 minute."
+          runbook: "docs/runbook.md#cpu"
+          dashboard: "http://localhost:3000/d/securemail-performance"
+
+      - alert: WebmailHighMemory
+        expr: process_resident_memory_bytes{job="webmail"} > 400 * 1024 * 1024
+        for: 2m
+        labels: { severity: warning, category: performance }
+        annotations:
+          summary: "Mémoire du Webmail élevée : {{ $value | humanize1024 }}B"
+          description: "La mémoire résidente dépasse 400 Mo (limite conteneur : 512 Mo)."
+          runbook: "docs/runbook.md#mémoire"
+
+      - alert: HostHighCPU
+        expr: 100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[1m]))) > 85
+        for: 2m
+        labels: { severity: warning, category: infrastructure }
+        annotations:
+          summary: "CPU de l'hôte à {{ $value | printf \"%.0f\" }} %"
+          description: "L'hôte de l'environnement de test est saturé."
+
+  - name: securite
+    rules:
+      - alert: BruteForceSuspected
+        expr: sum(rate(webmail_login_attempts_total{result=~"failure|locked"}[2m])) * 60 > 20
+        for: 30s
+        labels: { severity: critical, category: security }
+        annotations:
+          summary: "Attaque par force brute suspectée : {{ $value | printf \"%.0f\" }} échecs de connexion / min"
+          description: "Nombre anormal d'échecs d'authentification. Vérifier les IP sources dans Loki ({event=\"login_failed\"})."
+          runbook: "docs/runbook.md#bruteforce"
+          dashboard: "http://localhost:3000/d/securemail-security"
+
+      - alert: CsrfAttackSuspected
+        expr: sum(rate(webmail_security_events_total{type="csrf_rejected"}[2m])) * 60 > 30
+        for: 30s
+        labels: { severity: warning, category: security }
+        annotations:
+          summary: "Nombreuses requêtes rejetées (jeton CSRF invalide) : {{ $value | printf \"%.0f\" }} / min"
+          description: "Possible tentative de CSRF ou scan automatisé."
+          dashboard: "http://localhost:3000/d/securemail-security"
+
+      - alert: SecurityGateBlocked
+        expr: devsecops_gate_status == 0
+        for: 0s
+        labels: { severity: warning, category: security }
+        annotations:
+          summary: "Dernière exécution de la pipeline bloquée par la politique de sécurité"
+          description: "Le security gate a refusé un déploiement (score de risque : voir tableau de bord Sécurité)."
+          dashboard: "http://localhost:3000/d/securemail-security"
