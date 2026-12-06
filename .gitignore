@@ -1,0 +1,6 @@
+node_modules/
+reports/
+deploy/.env
+*.log
+webmail/data/
+__pycache__/
