@@ -1,112 +1,129 @@
-# SecureMail — sécurisation et supervision d'un webmail
+# SecureMail — sécurisation et supervision automatisées d'une application Web
 
-Projet réalisé dans le cadre des modules *Application Security* et *Monitoring de
-l'expérience et supervision des performances*.
+Plateforme intégrée qui automatise la **sécurité** et la **supervision** d'une application Web
+(un webmail) tout au long de son cycle de vie. D'un côté, une chaîne CI/CD DevSecOps vérifie
+le code à chaque modification et bloque le déploiement en cas de faille ; de l'autre, une
+plateforme d'observabilité surveille l'application en production et alerte automatiquement
+en cas d'incident.
 
-L'idée de départ : prendre une petite application web (un webmail que j'ai codé),
-et monter autour tout ce qu'il faut pour la sécuriser et la surveiller
-automatiquement. D'un côté une chaîne CI/CD qui vérifie le code à chaque
-modification et bloque le déploiement s'il y a une faille. De l'autre une
-plateforme de monitoring qui observe l'application en fonctionnement et prévient
-quand quelque chose ne va pas (panne, lenteur, tentative d'intrusion).
+Projet réalisé dans le cadre des modules *Application Security* et *Monitoring de l'expérience
+et supervision des performances*.
 
-Si tu découvres le projet, commence par [`ARCHITECTURE.md`](ARCHITECTURE.md) : il
-explique comment tout s'emboîte.
+## Architecture
 
-## Prérequis
+![Architecture de la plateforme](docs/architecture-flow.png)
 
-- Docker Desktop (avec Docker Compose), démarré
-- Environ 4 Go de RAM libres
-- Git
+L'application expose ses **métriques**, ses **logs** et ses **traces**. Prometheus collecte les
+métriques, Promtail achemine les logs vers Loki, et les traces partent vers Jaeger. Grafana
+visualise l'ensemble. Lorsqu'une règle est dépassée (panne, lenteur, trop d'échecs de
+connexion), Prometheus déclenche une alerte routée par Alertmanager jusqu'au service
+*notifier*, qui prévient l'équipe sécurité par e-mail. En parallèle, la chaîne CI/CD analyse
+le code à chaque commit et refuse tout déploiement contenant une vulnérabilité critique.
 
-Tout tourne en conteneurs, donc pas besoin d'installer Node, Prometheus ou Grafana
-sur la machine.
+Détails complets : [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
-## Installation
+## Fonctionnalités
+
+- **Sécurité du code (DevSecOps)** : détection de secrets (Gitleaks), analyse statique SAST
+  (Semgrep, 13 règles), analyse des dépendances SCA (npm audit + SBOM), tests automatisés,
+  et une **politique de blocage** qui refuse le déploiement en cas de faille critique/haute.
+- **Analyse dynamique (DAST)** : scan de l'application déployée avec OWASP ZAP.
+- **Test de performance** : montée en charge avec k6 et seuils de qualité (SLO).
+- **Observabilité** : métriques (Prometheus), logs (Loki), traces (Jaeger), le tout dans
+  Grafana avec trois tableaux de bord (Performance, Sécurité, Disponibilité).
+- **Alerting** : règles Prometheus → Alertmanager → notifications e-mail (et Slack/Discord).
+
+## Stack technique
+
+| Domaine | Outils |
+|---|---|
+| Application | Node.js, Express, SQLite |
+| CI/CD | GitHub Actions (et Gitea Actions) |
+| Sécurité | Gitleaks, Semgrep, npm audit / CycloneDX, OWASP ZAP |
+| Supervision | Prometheus, Grafana, Loki, Promtail, Jaeger, Alertmanager, Blackbox, cAdvisor |
+| Charge | k6 |
+| Conteneurisation | Docker, Docker Compose |
+
+## Démarrage rapide
+
+Prérequis : Docker Desktop (avec Docker Compose) démarré, et la virtualisation activée.
 
 ```bash
 cd deploy
-cp .env.example .env
-```
-
-Ensuite il faut remplir le `.env` avec des vraies valeurs (les secrets ne sont pas
-dans le dépôt, c'est fait exprès). Pour générer un secret :
-
-```bash
-openssl rand -hex 32
-```
-
-Puis on démarre tout :
-
-```bash
+cp .env.example .env     # puis renseigner les secrets : openssl rand -hex 32
 docker compose up -d --build
 ```
 
-La première fois, la construction des images prend quelques minutes. Après, on
-attend environ une minute que les services finissent de démarrer.
+Après une minute, les interfaces sont accessibles :
 
-## Utilisation
-
-Une fois démarré, les interfaces sont accessibles ici :
-
-| Service | Adresse | Connexion |
+| Service | Adresse | Accès |
 |---|---|---|
 | Webmail | http://localhost:8080 | `alice@securemail.local` / `Alice#2026` |
-| Grafana | http://localhost:3000 | `admin` / le mot de passe du `.env` |
+| Grafana | http://localhost:3000 | `admin` / mot de passe du `.env` |
 | Prometheus | http://localhost:9090 | — |
-| Jaeger (traces) | http://localhost:16686 | — |
+| Jaeger | http://localhost:16686 | — |
 
-Pour voir le monitoring réagir, il y a deux scripts de démonstration :
+Scénarios de démonstration :
 
 ```bash
-# simuler une attaque par force brute -> déclenche une alerte + un e-mail
-bash scripts/simulate-bruteforce.sh
-
-# simuler une panne
-cd deploy
-docker compose stop webmail      # Grafana passe le service en "indisponible"
-docker compose start webmail     # le service revient, l'alerte se résout
+bash scripts/simulate-bruteforce.sh      # simule une attaque -> alerte + e-mail
+cd deploy && docker compose stop webmail # simule une panne -> alerte WebmailDown
+docker compose start webmail             # rétablissement -> alerte résolue
 ```
 
-Sous Windows, les scripts `.sh` se lancent avec Git Bash ou WSL. Le raccourci
-`make attack` fait la même chose si `make` est disponible.
+Sous Windows, lancer les scripts `.sh` avec Git Bash.
 
-Pour arrêter : `docker compose down` depuis le dossier `deploy` (avec `-v` pour
-effacer aussi les données stockées).
+## Chaîne CI/CD
 
-## La pipeline CI/CD
-
-Le fichier `.github/workflows/devsecops.yml` décrit la chaîne. Elle est écrite pour
-GitHub Actions ; je l'ai aussi fait tourner sur un Gitea local pendant les tests,
-c'est la même syntaxe. À chaque push, elle enchaîne :
-
-- recherche de secrets (Gitleaks)
-- analyse statique du code (Semgrep)
-- vérification des dépendances (npm audit)
-- tests automatisés
-- une politique de blocage qui décide si on déploie ou pas
-- puis, si c'est bon : déploiement, scan OWASP ZAP, test de charge k6
-
-Le détail est dans [`docs/pipeline.md`](docs/pipeline.md).
+Le workflow [`.github/workflows/devsecops.yml`](.github/workflows/devsecops.yml) s'exécute à
+chaque *push* et chaque *Pull Request*. Il enchaîne : secret scanning → SAST → SCA → tests →
+**security gate** (décision de blocage) → déploiement → DAST → test de charge. Si le gate
+décide *BLOCK*, le déploiement n'a pas lieu. Détails : [`docs/pipeline.md`](docs/pipeline.md).
 
 ## Structure du dépôt
 
 ```
-webmail/        l'application (Node.js / Express / SQLite) + ses tests
-security/       règles Semgrep, config Gitleaks, scan ZAP, politique + security gate
-.github/        la pipeline CI/CD
-deploy/         docker-compose.yml : l'app + toute la supervision
-monitoring/     Prometheus, Alertmanager, Loki, Grafana (dashboards versionnés)
-notifier/       petit service qui transforme les alertes en e-mails
-loadtest/       le script de test de charge k6
+webmail/        application Node.js/Express/SQLite + tests
+security/       règles Semgrep, config Gitleaks, scan ZAP, policy.yml, gate.py
+.github/        chaîne CI/CD (devsecops.yml)
+deploy/         docker-compose.yml (application + supervision)
+monitoring/     Prometheus, Alertmanager, Loki, Grafana (tableaux de bord)
+notifier/       service de notifications (alertes -> e-mail)
+loadtest/       test de charge k6
 scripts/        génération des dashboards, simulation d'attaque
-docs/           architecture, pipeline, supervision, scénario de validation
+docs/           architecture, pipeline, supervision, scénario de validation, runbook
 ```
+
+## Captures d'écran — preuves de fonctionnement
+
+### Application et supervision
+
+| | |
+|---|---|
+| ![Webmail](docs/screenshots/01-webmail.png) | **Webmail** — boîte de réception de l'application instrumentée. |
+| ![Dashboards Grafana](docs/screenshots/02-grafana-dashboards.png) | **Grafana** — les trois tableaux de bord : Performance, Sécurité, Disponibilité. |
+
+### Détection d'un incident de disponibilité
+
+| | |
+|---|---|
+| ![Service disponible](docs/screenshots/03-disponibilite-nominal.png) | **État nominal** — service DISPONIBLE, disponibilité 99,65 %, 0 alerte active. |
+| ![Service indisponible](docs/screenshots/04-disponibilite-incident.png) | **Incident** — le webmail arrêté : état INDISPONIBLE, temps de réponse 5 s, 2 alertes actives. |
+
+### Détection d'une attaque par force brute
+
+| | |
+|---|---|
+| ![Simulation d'attaque](docs/screenshots/05-attaque-bruteforce.png) | **Attaque simulée** — 170 tentatives de connexion échouées (HTTP 401). |
+| ![Alerte Alertmanager](docs/screenshots/06-alertmanager-bruteforce.png) | **Alertmanager** — alerte `BruteForceSuspected` (critical) déclenchée. |
+| ![Notifications envoyées](docs/screenshots/07-notifier-emails.png) | **Notifier** — l'alerte convertie en e-mail vers la boîte SecOps. |
+
+Toutes les captures sont dans [`docs/screenshots/`](docs/screenshots/).
 
 ## Documentation
 
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — comment tout communique, avec un schéma
-- [`docs/pipeline.md`](docs/pipeline.md) — le détail de la CI/CD
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — architecture et flux de données
+- [`docs/pipeline.md`](docs/pipeline.md) — la chaîne CI/CD en détail
 - [`docs/supervision.md`](docs/supervision.md) — métriques, logs, traces, alertes
-- [`docs/scenario-validation.md`](docs/scenario-validation.md) — le scénario de test complet et les résultats
-- [`docs/runbook.md`](docs/runbook.md) — quoi faire quand une alerte se déclenche
+- [`docs/scenario-validation.md`](docs/scenario-validation.md) — scénario de validation et résultats
+- [`docs/runbook.md`](docs/runbook.md) — réponse aux alertes

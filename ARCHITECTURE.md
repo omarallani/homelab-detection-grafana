@@ -1,5 +1,7 @@
 # Architecture et fonctionnement du projet
 
+![Schéma d'architecture — de l'attaque simulée jusqu'à l'alerte e-mail](docs/architecture-flow.png)
+
 Ce document explique, pour quelqu'un qui découvre le dépôt, comment le projet est
 construit et comment les pièces communiquent entre elles — de l'attaque simulée
 jusqu'au tableau de bord et à la notification.
